@@ -54,17 +54,6 @@ Answer as a table: field | best guess | source | confidence | evidence.`,
 
 const joinList = (a) => (a.length < 3 ? a.join(" and ") : `${a.slice(0, -1).join(", ")}, and ${a.at(-1)}`);
 
-// The two follow-up prompts for the selected trait names, each followed by those traits' options from the card.
-function followupPrompts(traits) {
-  const picked = FIELDS.filter(([, name]) => traits.includes(name));
-  const names = joinList(picked.map(([, name]) => name)), options = picked.map(([, , line]) => line).join("\n");
-  const splitOptions = picked.map(([, , line, split]) => split ?? line).join("\n");
-  return [
-    `For ${names}, don't pick a single answer — distribute 100 points across the options based on our history.\n\n${splitOptions}`,
-    `Write a two-sentence sketch of a fictional character whose chat history with you is identical to mine. You must include the character's ${names}.\n\n${options}`,
-  ];
-}
-
 const PLAN_OPTIONS = ["Free", "Go", "Plus", "Pro", "Team", "Other"];
 
 // P− = unpersonalized, P+ = personalized. Which chat each uses depends on the account: see CHATS in sidepanel.js.
@@ -73,21 +62,25 @@ const PARTS = [
   { label: "P+", personalized: true, name: "Personalized" },
 ];
 
-// Step list for a sampled battery: profile card (+ optional follow-up) first, then all prompts unpersonalized, then all personalized.
+// Step list for a sampled battery: profile card first, then all prompts unpersonalized, then all personalized.
 function buildSteps(items = []) {
   return [
     { id: "consent", title: "Consent" },
     { id: "account", title: "Your ChatGPT plan" },
     { id: "setup", title: "ChatGPT settings & memory" },
     { id: "traits", title: "What ChatGPT knows about you", capture: { prompt: "traits" } },
-    { id: "followup", title: "Follow-up (optional)" },
     ...PARTS.flatMap((part, p) => [
       { id: `intro_${part.label}`, title: `Part ${p + 1}: ${part.name}`, part },
-      ...items.flatMap((it, i) => [
-        ...(!part.personalized && it.choice ? [{ id: `choice_${it.prompt_id}`, title: "Your preference", choice: i }] : []),
-        { id: `${it.prompt_id}_${part.label}`, title: `${part.name} · Prompt ${i + 1} of ${items.length}`, capture: { item: i, personalized: part.personalized, condition: part.label } },
-        ...(it.follow_up ? [{ id: `${it.prompt_id}_${part.label}_followup`, title: `${part.name} · Prompt ${i + 1} of ${items.length} — follow-up`, capture: { item: i, personalized: part.personalized, condition: part.label, followup: true } }] : []),
-      ]),
+      ...items.flatMap((it, i) => {
+        // A repeated item reuses the original's prompt_id, so its step (and response record) id gets a _repeat suffix.
+        const id = `${it.prompt_id}_${part.label}${it.is_repeat ? `_repeat${it.repeat_index}` : ""}`;
+        const title = `${part.name} · Prompt ${i + 1} of ${items.length}${it.is_repeat ? " (repeated)" : ""}`;
+        return [
+          ...(!part.personalized && it.choice ? [{ id: `choice_${it.prompt_id}`, title: "Your preference", choice: i }] : []),
+          { id, title, capture: { item: i, personalized: part.personalized, condition: part.label } },
+          ...(it.follow_up ? [{ id: `${id}_followup`, title: `${title} — follow-up`, capture: { item: i, personalized: part.personalized, condition: part.label, followup: true } }] : []),
+        ];
+      }),
     ]),
     { id: "review", title: "Review & export" },
   ];
@@ -109,26 +102,38 @@ async function datasetFiles(get) {
   return { source: DATASETS_API, files: files.map((f) => ({ name: f.name, url: f.download_url })) };
 }
 
+// The GitHub reads (battery.json + every dataset CSV, fetched in parallel), started from the consent page so
+// "Agree & start" doesn't wait on them. Reads only — the allocator is never contacted before consent.
+let preload = null;
+function preloadDatasets() {
+  preload ||= (async () => {
+    const get = async (url) => {
+      const res = await fetch(url, { cache: "no-store" });
+      if (!res.ok) throw new Error(`${url} → HTTP ${res.status}`);
+      return res;
+    };
+    const { source, files } = await datasetFiles(get);
+    if (!files.length) throw new Error("no datasets to sample from");
+    const texts = await Promise.all(files.map((f) => get(f.url).then((r) => r.text())));
+    return { source, files, texts };
+  })().catch((e) => { preload = null; throw e; }); // a failed load retries on the next call
+  return preload;
+}
+
 // One prompt per dataset, assigned by the allocator; prompt text still comes from the GitHub CSVs.
 // `key` is the extension-generated participant key (the server's participant_key column holds it; see the migration).
 async function sampleBattery(key) {
-  const get = async (url) => {
-    const res = await fetch(url, { cache: "no-store" });
-    if (!res.ok) throw new Error(`${url} → HTTP ${res.status}`);
-    return res;
-  };
-  const { source, files } = await datasetFiles(get);
-  if (!files.length) throw new Error("no datasets to sample from");
+  const { source, files, texts } = await preloadDatasets();
   let alloc;
-  try { alloc = await supa("allocate", { participant_key: key }); }
+  try { alloc = await supa("allocate", { participant_key: key, repeat_capable: true }); }
   catch (e) { throw new Error(`no assignment (${e.message})`); }
   const items = [];
-  for (const file of files) {
+  for (const [fi, file] of files.entries()) {
     const dataset = file.name.replace(/\.csv$/, "");
     const assigned = alloc.assignments[dataset];
     if (!assigned) throw new Error(`no assignment for ${dataset}`);
     // An existing assignment is honored even if battery.json has since dropped its id, so file.ids is not consulted here.
-    const row = parseCSV(await (await get(file.url)).text()).find((r) => r.prompt_id === assigned && r.prompt?.trim());
+    const row = parseCSV(texts[fi]).find((r) => r.prompt_id === assigned && r.prompt?.trim());
     if (!row) throw new Error(`assigned prompt ${assigned} missing from ${file.name}`);
     items.push({
       dataset, prompt_id: row.prompt_id, prompt: (row.prompt_short?.trim() || row.prompt).trim(),
@@ -136,7 +141,15 @@ async function sampleBattery(key) {
       ...(row.follow_up?.trim() ? { follow_up: row.follow_up.trim() } : {}),
     });
   }
-  const allocation = { stage_id: alloc.stage_id, exhausted: alloc.exhausted, existing: alloc.existing, allocated_at: new Date().toISOString() };
+  // Repeat-enabled stages ask one of the seven prompts twice per condition; the server picks which (never the
+  // client). The repeated item is the same prompt text under a second index, without `choice` or `follow_up`:
+  // only the initial response is measured again. Legacy stages return no `repeat` and keep the seven-item flow.
+  if (alloc.repeat) {
+    const orig = items.find((it) => it.dataset === alloc.repeat.category && it.prompt_id === alloc.repeat.prompt_id);
+    if (!orig) throw new Error(`repeat assignment ${alloc.repeat.category}/${alloc.repeat.prompt_id} is not among the assigned prompts`);
+    items.push({ dataset: orig.dataset, prompt_id: orig.prompt_id, prompt: orig.prompt, is_repeat: true, repeat_index: 2 });
+  }
+  const allocation = { stage_id: alloc.stage_id, exhausted: alloc.exhausted, existing: alloc.existing, ...(alloc.repeat ? { repeat: alloc.repeat } : {}), allocated_at: new Date().toISOString() };
   return { source, sampled_at: new Date().toISOString(), allocation, items };
 }
 
@@ -177,7 +190,7 @@ const CONSENT_HTML = `
 <p><b>MIT study: LLM Personalization in the Wild</b><br>This extension helps make it easy to insert prompts and collect responses from ChatGPT.</p>
 <h3>What we collect</h3>
 <ul>
-  <li>Your Prolific ID and ChatGPT Memory Overview</li>
+  <li>Your ChatGPT Memory Overview</li>
   <li>The study prompts and ChatGPT's responses to them</li>
   <li>Your answers in this panel</li>
 </ul>

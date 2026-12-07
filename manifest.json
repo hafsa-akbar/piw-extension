@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "PIW Study Helper (MIT)",
   "description": "Guided data collection for the MIT 'LLM Personalization in the Wild' study. Works only on chatgpt.com.",
-  "version": "1.3.0",
+  "version": "1.8.0",
   "permissions": [
     "sidePanel",
     "storage",
@@ -11,6 +11,18 @@
   "host_permissions": [
     "https://chatgpt.com/*",
     "https://frgzptcagazvqrfaxeuz.supabase.co/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://chatgpt.com/*"
+      ],
+      "js": [
+        "interceptor.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    }
   ],
   "background": {
     "service_worker": "background.js"

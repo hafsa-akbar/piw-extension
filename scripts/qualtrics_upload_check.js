@@ -3,7 +3,8 @@
 // signature, and matches participant_id against the PROLIFIC_PID embedded data (rename the pipe below if your
 // field differs). Advisory only — page JS can be bypassed — so scripts/verify.js at analysis stays authoritative.
 // Also set the question's own allowed extensions to .json. SIG_KEY and canon must match sidepanel.js; written
-// without template literals because Qualtrics' piped-text replacement mangles "${...}" inside question JS.
+// without template literals because Qualtrics' piped-text replacement mangles "${...}" inside question JS,
+// and without jQuery because the Simple layout doesn't provide it. Next is disabled first, so failures fail closed.
 
 var SIG_KEY = "0f4d3a579a13ac7277591e41c8bc7f6c6e20a62e81f402036f00da6c93c563b5";
 var NOT_OURS = "This doesn't look like the study file. Please upload the piw_… .json file the PIW Study Helper saved (normally in your Downloads folder).";
@@ -38,17 +39,20 @@ function problem(file, pid) { // resolves to an error message, or "" if the file
 
 Qualtrics.SurveyEngine.addOnReady(function () {
   var q = this;
+  q.disableNextButton(); // first, so anything breaking below leaves the gate closed, never open
   var pid = "${e://Field/PROLIFIC_PID}".trim();
   if (pid.charAt(0) === "$") pid = ""; // pipe not replaced (e.g. previewing outside the Prolific flow): skip the ID match
-  var box = jQuery("#" + q.questionId);
-  var err = jQuery('<div style="color:#b00;font-weight:600;margin-top:8px"></div>').appendTo(box.find(".QuestionBody"));
-  q.disableNextButton();
-  box.on("change", "input[type=file]", function (e) {
+  var root = q.getQuestionContainer();
+  var err = document.createElement("div");
+  err.style.cssText = "color:#b00;font-weight:600;margin-top:8px";
+  root.appendChild(err);
+  root.addEventListener("change", function (e) {
+    if (!e.target || e.target.type !== "file") return;
     var file = e.target.files[0];
-    err.text(""); q.disableNextButton();
+    err.textContent = ""; q.disableNextButton();
     if (!file) return;
     problem(file, pid).then(function (msg) {
-      if (msg) { err.text(msg); e.target.value = ""; } else q.enableNextButton();
-    }, function () { err.text("Couldn't read that file. Please try again."); });
+      if (msg) { err.textContent = msg; e.target.value = ""; } else q.enableNextButton();
+    }, function () { err.textContent = "Couldn't read that file. Please try again."; });
   });
 });

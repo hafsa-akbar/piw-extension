@@ -16,6 +16,7 @@ footer { padding: 10px 14px; border-top: 1px solid var(--line); }
 #errors { border: 1px solid var(--bad); border-radius: 8px; padding: 6px 10px; margin-bottom: 10px; font-size: 13px; max-height: 40vh; overflow: auto; }
 p { margin: 8px 0; }
 a, .act { color: var(--accent); font-weight: 600; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+body.working [data-act]:not(.busy) { pointer-events: none; opacity: 0.45; }
 [data-act].busy { opacity: .5; pointer-events: none; }
 button { font: inherit; padding: 6px 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--soft); color: var(--fg); cursor: pointer; }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -59,6 +60,7 @@ details.checklist summary { cursor: pointer; margin: 4px 0; }
 table { border-collapse: collapse; width: 100%; font-size: 12px; } td { border-bottom: 1px solid var(--line); padding: 4px 2px; vertical-align: top; }
 .stepline { display: flex; align-items: flex-start; gap: 6px; margin: 8px 0; } .stepline > div { flex: 1; min-width: 0; }
 .stepline label.check { margin: 0; }
+#confirmbox p { margin: 0; } /* state lines sit on the step number's baseline */
 details.where { margin: 2px 0 0 26px; font-size: 12px; } details.where summary { color: var(--accent); cursor: pointer; }
 #view img, #view video { cursor: zoom-in; }
 #lightbox { position: fixed; inset: 0; z-index: 10; background: rgb(0 0 0 / .93); backdrop-filter: blur(8px); cursor: zoom-out; }
@@ -83,3 +85,23 @@ p.status { margin: 10px 0; }
 @keyframes enter-back { from { opacity: 0; transform: translateX(-16px); } }
 @media (prefers-reduced-motion: reduce) { #view.enter-fwd, #view.enter-back { animation: none; } }
 img.shot.small { max-width: 220px; display: block; }
+
+/* Setup-on-entry layout: passive heading, two read-only status rows (gray ○ / green ✓), quiet re-run,
+   insert block dimmed until the chat is verified. */
+.spin { display: inline-block; width: 11px; height: 11px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; vertical-align: -1px; margin-right: 2px; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+button.primary:disabled { opacity: 0.5; cursor: default; box-shadow: none; }
+.setup-head { margin-left: 8px; font-size: 12px; color: var(--muted); font-weight: 400; }
+.setup-head.ok { color: var(--ok); font-weight: 600; }
+.rows { margin: 0 0 10px 18px; } /* the checklist sits indented under its one action */
+.srow { display: flex; justify-content: flex-start; gap: 6px; align-items: baseline; margin: 8px 0 0; color: var(--muted); text-align: left; }
+.srow .ring { flex: none; width: 14px; height: 14px; border: 2px solid var(--line); border-radius: 50%; align-self: center; box-sizing: border-box; text-align: center; font-size: 10px; line-height: 11px; color: var(--bg); }
+.srow.ok { color: var(--ok); }
+.srow.ok b { color: inherit; }
+.srow.ok .ring { background: var(--ok); border-color: var(--ok); }
+.srow.ok .ring::after { content: "✓"; }
+.rows details.where { margin-left: 20px; } /* under the label, not the tick */
+.setupact { margin: 10px 0 2px; }
+.rowbody { margin-left: 20px; } /* the prompt belongs to the "Prompt inserted" item */
+#insertwrap.dim, #sendline.dim { opacity: 0.45; }

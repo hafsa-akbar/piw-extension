@@ -29,17 +29,26 @@ async function eligibility() {
 export default {
   fetch: withSupabase({ auth: ["publishable", "secret"] }, async (req, ctx) => {
     if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
-    const { participant_key } = await req.json().catch(() => ({}));
+    const { participant_key, repeat_capable } = await req.json().catch(() => ({}));
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(participant_key ?? "")) return json({ error: "invalid participant_key" }, 400);
     let eligible;
     try { eligible = await eligibility(); } catch { return json({ error: "battery.json unavailable" }, 503); } // fail closed, never assign from targets alone
-    const { data, error } = await ctx.supabaseAdmin.rpc("allocate_prompts", {
+    const { data, error } = await ctx.supabaseAdmin.rpc("allocate_prompts_v2", {
       p_participant_key: participant_key,
       p_eligible: eligible,
       p_alpha: Number(Deno.env.get("PIW_ALPHA") ?? 0.6),
-      p_ttl_minutes: Number(Deno.env.get("PIW_TTL_MINUTES") ?? 70),
+      p_ttl_minutes: Number(
+        Deno.env.get("PIW_TTL_MINUTES") ?? 90
+      ),
+      p_repeat_capable: repeat_capable === true,
     });
-    if (error) return json({ error: error.message }, /active stage|eligible active prompts/.test(error.message) ? 409 : 500);
+    // Expected study-state refusals are 4xx; only unexpected failures are 500. The extension shows
+    // error.message either way. 426 = this extension version is too old for a repeat-enabled stage.
+    if (error) {
+      const status = /extension update required/.test(error.message) ? 426
+        : /active stage|eligible active prompts|stage target reached|battery categories|missing from battery|incomplete existing/.test(error.message) ? 409 : 500;
+      return json({ error: error.message }, status);
+    }
     return json(data);
   }),
 };
